@@ -8,10 +8,15 @@
   body { margin:0; padding:16px; font-family:sans-serif; background:#000; color:#fff; text-align:center; }
   input, button { font-size:1rem; padding:8px; border-radius:6px; border:0; margin:4px; }
   canvas { width:100%; max-width:600px; margin-top:8px; touch-action:manipulation; }
+  #ace { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; pointer-events:none; opacity:0;
+         font-size:9vw; font-weight:bold; white-space:nowrap; color:#ffd700; text-shadow:0 0 12px #000, 0 0 24px #000; }
+  #ace.show { animation:grow 2.4s ease-out; }
+  @keyframes grow { 0% { transform:scale(.1); opacity:0; } 15% { opacity:1; } 80% { transform:scale(1); opacity:1; } 100% { transform:scale(1.05); opacity:0; } }
 </style>
 </head>
 <body>
 <h1>神経衰弱50</h1>
+<div id="ace" aria-live="polite"></div>
 <div id="lobby">
   <input id="name" placeholder="名前" maxlength="12"><br>
   <button id="create">部屋を作る</button><br>
@@ -71,7 +76,8 @@ function broadcast() {
   const s = {
     cards: cards.map(c => ({ mark: c.open || c.done ? c.mark : null, done: c.done })),
     players, turnId: players[turn].id, over: isOver(),
-    count: picked.length, sum: total(), started
+    count: picked.length, sum: total(), started,
+    ace: picked.length === 5 && total() === 50
   };
   conns.forEach(c => c.send(s));
   render(s);
@@ -173,6 +179,13 @@ $('restart').onclick = () => act({ type:'restart' });
 
 // ---- Canvas描画 ----
 function render(s) {
+  if (s.ace && !(view && view.ace)) {
+    const el = $('ace');
+    el.textContent = '5 Turn Mölkky Ace';
+    el.classList.remove('show');
+    void el.offsetWidth;      // アニメーションを最初からやり直す
+    el.classList.add('show');
+  }
   view = s;
   $('lobby').hidden = true;
   ctx.clearRect(0, 0, 600, 806);
