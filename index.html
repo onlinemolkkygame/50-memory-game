@@ -8,10 +8,11 @@
   body { margin:0; padding:16px; font-family:sans-serif; background:#000; color:#fff; text-align:center; }
   input, button { font-size:1rem; padding:8px; border-radius:6px; border:0; margin:4px; }
   canvas { width:100%; max-width:600px; margin-top:8px; touch-action:manipulation; }
-  #ace { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; pointer-events:none; opacity:0;
-         font-size:9vw; font-weight:bold; white-space:nowrap; color:#ffd700; text-shadow:0 0 12px #000, 0 0 24px #000; }
+  #ace { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; pointer-events:none; opacity:0;
+         font-size:9vw; font-weight:bold; white-space:pre; text-align:center; color:#ffd700; text-shadow:0 0 12px #000, 0 0 24px #000; }
   #ace.show { animation:grow 2.4s ease-out; }
   @keyframes grow { 0% { transform:scale(.1); opacity:0; } 15% { opacity:1; } 80% { transform:scale(1); opacity:1; } 100% { transform:scale(1.05); opacity:0; } }
+  #message { white-space:pre-line; line-height:1.8; }
 </style>
 </head>
 <body>
@@ -181,7 +182,11 @@ $('restart').onclick = () => act({ type:'restart' });
 function render(s) {
   if (s.ace && !(view && view.ace)) {
     const el = $('ace');
-    el.textContent = '5 Turn Mölkky Ace';
+    el.replaceChildren(...['5 Turn', 'Mölkky Ace'].map(line => {
+      const div = document.createElement('div');
+      div.textContent = line;
+      return div;
+    }));
     el.classList.remove('show');
     void el.offsetWidth;      // アニメーションを最初からやり直す
     el.classList.add('show');
@@ -205,14 +210,14 @@ function render(s) {
       ctx.fillText(c.mark, x + 23, y + 30);
     }
   });
-  const score = s.players.map(p => `${p.id === s.turnId ? '▶' : ''}${p.name}:${p.score}枚`).join(' / ');
+  const score = s.players.map(p => `${p.id === s.turnId ? '▶' : ''}${p.name}:${p.score}枚`).join('\n');
   const top = Math.max(...s.players.map(p => p.score));
   const status = !s.started
     ? (isHost ? '全員がそろったら「ゲーム開始」を押してください' : 'ホストの開始を待っています')
     : s.over
     ? '勝者:' + s.players.filter(p => p.score === top).map(p => p.name).join('、')
     : s.turnId === myId ? 'あなたの番です' : '相手の番です';
-  say(`${status}|${s.count}/5枚・合計${s.sum}|${score}`);
+  say(`${status}|${s.count}/5枚・合計${s.sum}\n${score}`);
   $('restart').textContent = s.started ? 'もう一度遊ぶ' : 'ゲーム開始';
   $('restart').hidden = s.started ? !s.over : !isHost;
 }
