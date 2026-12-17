@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>オンライン神経衰弱</title>
+<title>神経衰弱50</title>
 <style>
   body { margin:0; padding:16px; font-family:sans-serif; background:#000; color:#fff; text-align:center; }
   input, button { font-size:1rem; padding:8px; border-radius:6px; border:0; margin:4px; }
@@ -11,7 +11,7 @@
 </style>
 </head>
 <body>
-<h1>神経衰弱</h1>
+<h1>神経衰弱50</h1>
 <div id="lobby">
   <input id="name" placeholder="名前" maxlength="12"><br>
   <button id="create">部屋を作る</button><br>
@@ -33,7 +33,7 @@ const DECK = [[12,44],[11,33],[10,27],[9,16],[8,11],[7,7],[6,5],[5,3],[4,2],[3,1
 let isHost = false, myId = '', hostConn = null, view = null;
 
 // ---- ホスト側(部屋を作った人のブラウザが審判役) ----
-let cards = [], players = [], turn = 0, picked = [], timer, locked = false, conns = [];
+let cards = [], players = [], turn = 0, picked = [], timer, locked = false, started = false, conns = [];
 
 function deal() {
   clearTimeout(timer);
@@ -56,29 +56,44 @@ function isOver() {
   }
   return !reach[5].has(50);
 }
+// ゲーム開始:順番をランダムに決める
+function start() {
+  deal();
+  for (let i = players.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [players[i], players[j]] = [players[j], players[i]];
+  }
+  started = true;
+}
 const total = () => picked.reduce((a, c) => a + (typeof c.mark === 'number' ? c.mark : 0), 0);
 
 function broadcast() {
   const s = {
     cards: cards.map(c => ({ mark: c.open || c.done ? c.mark : null, done: c.done })),
     players, turnId: players[turn].id, over: isOver(),
-    count: picked.length, sum: total()
+    count: picked.length, sum: total(), started
   };
   conns.forEach(c => c.send(s));
   render(s);
 }
 
 function handle(id, msg) {
-  if (msg.type === 'restart' && isOver()) { deal(); return broadcast(); }
-  if (msg.type !== 'flip' || players[turn].id !== id || locked || isOver()) return;
+  if (msg.type === 'restart') {
+    if (started ? isOver() : id === myId) { start(); broadcast(); }
+    return;
+  }
+  if (!started || msg.type !== 'flip' || players[turn].id !== id || locked || isOver()) return;
   const card = cards[msg.i];
   if (!card || card.open || card.done) return;
   card.open = true;
   picked.push(card);
   const miss = card.mark === 'ミス';
-  if (miss || picked.length === 5) {
+  // 残りを12や2でめくっても50にならなければ手番終了
+  const rest = 5 - picked.length;
+  const hopeless = picked.length >= 2 && (total() + 12 * rest < 50 || total() + 2 * rest > 50);
+  if (miss || hopeless || picked.length === 5) {
     locked = true;
-    const success = !miss && total() === 50;
+    const success = !miss && picked.length === 5 && total() === 50;
     timer = setTimeout(() => {
       if (success) {
         picked.forEach(c => c.done = true);
@@ -179,11 +194,14 @@ function render(s) {
   });
   const score = s.players.map(p => `${p.id === s.turnId ? '▶' : ''}${p.name}:${p.score}枚`).join(' / ');
   const top = Math.max(...s.players.map(p => p.score));
-  const status = s.over
+  const status = !s.started
+    ? (isHost ? '全員がそろったら「ゲーム開始」を押してください' : 'ホストの開始を待っています')
+    : s.over
     ? '勝者:' + s.players.filter(p => p.score === top).map(p => p.name).join('、')
     : s.turnId === myId ? 'あなたの番です' : '相手の番です';
   say(`${status}|${s.count}/5枚・合計${s.sum}|${score}`);
-  $('restart').hidden = !s.over;
+  $('restart').textContent = s.started ? 'もう一度遊ぶ' : 'ゲーム開始';
+  $('restart').hidden = s.started ? !s.over : !isHost;
 }
 
 $('cv').onclick = e => {
