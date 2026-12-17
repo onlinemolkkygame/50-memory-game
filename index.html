@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>オンライン神経衰弱</title>
+<style>
+  body { margin:0; padding:16px; font-family:sans-serif; background:#000; color:#fff; text-align:center; }
+  input, button { font-size:1rem; padding:8px; border-radius:6px; border:0; margin:4px; }
+  canvas { width:100%; max-width:600px; margin-top:8px; touch-action:manipulation; }
+</style>
+</head>
+<body>
+<h1>神経衰弱</h1>
+<div id="lobby">
+  <input id="name" placeholder="名前" maxlength="12"><br>
+  <button id="create">部屋を作る</button><br>
+  <input id="code" placeholder="部屋番号" inputmode="numeric" maxlength="6">
+  <button id="join">参加する</button>
+</div>
+<p id="info"></p>
+<p id="message"></p>
+<canvas id="cv" width="600" height="806"></canvas><br>
+<button id="restart" hidden>もう一度遊ぶ</button>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const ctx = $('cv').getContext('2d');
+const PREFIX = 'shinkei-game-';
+// [数, 枚数]
+const DECK = [[12,44],[11,33],[10,27],[9,16],[8,11],[7,7],[6,5],[5,3],[4,2],[3,1],[2,1],['ミス',6]];
+let isHost = false, myId = '', hostConn = null, view = null;
+
+// ---- ホスト側(部屋を作った人のブラウザが審判役) ----
+let cards = [], players = [], turn = 0, picked = [], timer, locked = false, conns = [];
+
+function deal() {
+  clearTimeout(timer);
+  cards = DECK.flatMap(([mark, n]) => Array.from({ length:n }, () => ({ mark, open:false, done:false })));
+  for (let i = cards.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [cards[i], cards[j]] = [cards[j], cards[i]];
+  }
+  players.forEach(p => p.score = 0);
+  turn = 0; picked = []; locked = false;
+}
+
+// 残りのカードから5枚で合計50を作れなくなったら終了
+function isOver() {
+  const reach = Array.from({ length:6 }, () => new Set());
+  reach[0].add(0);
+  for (const c of cards) {
+    if (c.done || typeof c.mark !== 'number') continue;
+    for (let k = 4; k >= 0; k--) for (const v of reach[k]) reach[k + 1].add(v + c.mark);
+  }
+  return !reach[5].has(50);
+}
+const total = () => picked.reduce((a, c) => a + (typeof c.mark === 'number' ? c.mark : 0), 0);
+
+function broadcast() {
+  const s = {
+    cards: cards.map(c => ({ mark: c.open || c.done ? c.mark : null, done: c.done })),
+    players, turnId: players[turn].id, over: isOver(),
+    count: picked.length, sum: total()
+  };
+  conns.forEach(c => c.send(s));
+  render(s);
+}
+
+function handle(id, msg) {
+  if (msg.type === 'restart' && isOver()) { deal(); return broadcast(); }
+  if (msg.type !== 'flip' || players[turn].id !== id || locked || isOver()) return;
+  const card = cards[msg.i];
+  if (!card || card.open || card.done) return;
+  card.open = true;
+  picked.push(card);
+  const miss = card.mark === 'ミス';
+  if (miss || picked.length === 5) {
+    locked = true;
+    const success = !miss && total() === 50;
+    timer = setTimeout(() => {
+      if (success) {
+        picked.forEach(c => c.done = true);
+        players[turn].score += 5;      // 成功したら続けて同じ人
+      } else {
+        picked.forEach(c => c.open = false);
+        turn = (turn + 1) % players.length;
+      }
+      picked = []; locked = false;
+      broadcast();
+    }, 2500);
+  }
+  broadcast();
+}
+
+function leave(conn) {
+  const i = players.findIndex(p => p.id === conn.peer);
+  conns = conns.filter(c => c !== conn);
+  if (i < 0) return;
+  if (i === turn) {
+    clearTimeout(timer);
+    picked = []; locked = false;
+    cards.forEach(c => c.open = false);
+  }
+  players.splice(i, 1);
+  if (i < turn) turn--;
+  turn %= players.length;
+  broadcast();
+}
+
+// ---- 接続 ----
+const myName = () => $('name').value.trim() || 'ゲスト';
+const say = text => $('message').textContent = text;
+const busy = b => $('create').disabled = $('join').disabled = b;
+function fail(text) { say(text); busy(false); }
+
+$('create').onclick = () => {
+  busy(true); say('部屋を準備中…');
+  const code = String(Math.floor(100000 + Math.random() * 900000));
+  const peer = new Peer(PREFIX + code);
+  peer.on('error', () => fail('接続に失敗しました。もう一度お試しください。'));
+  peer.on('open', id => {
+    isHost = true; myId = id;
+    players = [{ id, name: myName(), score: 0 }];
+    deal();
+    $('info').textContent = '部屋番号:' + code;
+    broadcast();
+  });
+  peer.on('connection', conn => {
+    conn.on('data', msg => {
+      if (msg.type === 'join') {
+        if (players.length >= 4 || players.some(p => p.id === conn.peer)) return conn.send({ full:true });
+        conns.push(conn);
+        players.push({ id: conn.peer, name: String(msg.name).slice(0, 12), score: 0 });
+        broadcast();
+      } else handle(conn.peer, msg);
+    });
+    conn.on('close', () => leave(conn));
+  });
+};
+
+$('join').onclick = () => {
+  busy(true); say('接続中…');
+  const peer = new Peer();
+  peer.on('error', () => fail('接続できません。部屋番号を確認してください。'));
+  peer.on('open', id => {
+    myId = id;
+    hostConn = peer.connect(PREFIX + $('code').value.trim(), { reliable:true });
+    hostConn.on('open', () => hostConn.send({ type:'join', name: myName() }));
+    hostConn.on('data', s => s.full ? say('この部屋は満員です。') : render(s));
+    hostConn.on('close', () => say('部屋が閉じられました。再読み込みしてください。'));
+  });
+};
+
+const act = msg => isHost ? handle(myId, msg) : hostConn && hostConn.send(msg);
+$('restart').onclick = () => act({ type:'restart' });
+
+// ---- Canvas描画 ----
+function render(s) {
+  view = s;
+  $('lobby').hidden = true;
+  ctx.clearRect(0, 0, 600, 806);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  s.cards.forEach((c, i) => {
+    if (c.done) return;
+    const x = (i % 12) * 50 + 2, y = Math.floor(i / 12) * 62 + 2;
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(x, y, 46, 58);
+    if (c.mark) {
+      ctx.strokeStyle = '#ffcc00';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(x, y, 46, 58);
+      ctx.font = c.mark === 'ミス' ? 'bold 18px sans-serif' : 'bold 26px sans-serif';
+      ctx.fillStyle = '#000';
+      ctx.fillText(c.mark, x + 23, y + 30);
+    }
+  });
+  const score = s.players.map(p => `${p.id === s.turnId ? '▶' : ''}${p.name}:${p.score}枚`).join(' / ');
+  const top = Math.max(...s.players.map(p => p.score));
+  const status = s.over
+    ? '勝者:' + s.players.filter(p => p.score === top).map(p => p.name).join('、')
+    : s.turnId === myId ? 'あなたの番です' : '相手の番です';
+  say(`${status}|${s.count}/5枚・合計${s.sum}|${score}`);
+  $('restart').hidden = !s.over;
+}
+
+$('cv').onclick = e => {
+  if (!view) return;
+  const r = $('cv').getBoundingClientRect();
+  const col = Math.floor((e.clientX - r.left) / r.width * 12);
+  const row = Math.floor((e.clientY - r.top) / r.height * 13);
+  act({ type:'flip', i: row * 12 + col });
+};
+const invited = new URLSearchParams(location.search).get('room');
+if (invited) $('code').value = invited;
+</script>
+</body>
+</html>
